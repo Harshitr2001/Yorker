@@ -12,7 +12,7 @@ password - 123456
 
 Just a try effort, adding more features and improving it :)
 
-You can use the Android App at: [Download APK](https://drive.google.com/file/d/18ThPfU96DCsunslg69O-iNO2-D6xAsFI/view?usp=sharing)
+You can use the Android app (version 1.1.0, Android 7 or newer) at: [Download APK](https://drive.google.com/file/d/1-CYUAqBq39PC5Hs9KTyGFBPuLMpWu2Hz/view?usp=sharing)
 
 ## Screenshots
 
