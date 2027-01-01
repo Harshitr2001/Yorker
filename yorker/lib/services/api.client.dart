@@ -19,7 +19,8 @@ class ApiException implements Exception {
 /// Talks to the Yorker API: adds the access token, applies a timeout and turns
 /// every failure into an [ApiException].
 class ApiClient {
-  static const Duration _timeout = Duration(seconds: 15);
+  /// Long enough for the free server to wake up, which takes about a minute.
+  static const Duration _timeout = Duration(seconds: 90);
 
   final http.Client _http;
 

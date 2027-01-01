@@ -57,7 +57,7 @@ cd yorker
 flutter run
 ```
 
-The app talks to `http://localhost:4002` by default. For a real phone or a deployed server, pass its address: `flutter run --dart-define=BASE_URL=http://<host>:4002`.
+The app uses the live server at `https://yorker-api.onrender.com` by default. To use your local backend, run `flutter run --dart-define=BASE_URL=http://localhost:4002`. On a real phone, replace `localhost` with your computer's address on the network.
 
 **Submitting scores**
 

@@ -6,6 +6,7 @@ import 'package:yorker/screens/tournaments.dart';
 import 'package:yorker/services/api.client.dart';
 import 'package:yorker/theme.dart';
 import 'package:yorker/widgets/brand_mark.dart';
+import 'package:yorker/widgets/slow_server_hint.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
@@ -145,6 +146,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                     )
                   : const Text("Let's play"),
             ),
+            if (_isSubmitting) const SlowServerHint(),
             const SizedBox(height: 16),
             const Text(
               "New here? Pick a username and password and we'll create your account.",

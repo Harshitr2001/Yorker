@@ -182,6 +182,23 @@ void main() {
     });
   });
 
+  testWidgets('a slow server is explained, then the hint goes away',
+      (tester) async {
+    api.routes['GET /match/all/t1'] = (200, [matchJson()]);
+    api.delay = const Duration(seconds: 40);
+    await api.pump(tester,
+        const MatchListScreen(tournamentId: 't1', tournamentName: 'IPL'));
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.textContaining('Waking up'), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.textContaining('Waking up'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 40));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Waking up'), findsNothing);
+    expect(find.text('Create team'), findsOneWidget);
+  });
+
   testWidgets('completed matches have their own tab', (tester) async {
     api.routes['GET /match/all/t1'] =
         (200, [matchJson(), matchJson(isCompleted: true)]);
