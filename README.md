@@ -28,7 +28,7 @@ The completed matches shown here are demo data with invented scores.
 
 ## Run it locally
 
-You need Node.js 20+, Flutter, Postgres, Redis and RabbitMQ, all running.
+You need Node.js 20+, Flutter, Postgres and Redis. RabbitMQ is optional: without it, matches are scored directly instead of through a queue.
 
 **Backend**
 
@@ -68,6 +68,10 @@ curl -X POST http://localhost:4002/api/v1/match/submit-scores/<matchId> \
   -H "x-score-key: <SCORE_SUBMIT_KEY>" -H "Content-Type: application/json" \
   -d '{"scoreBoard": [{"playerId": "<playerId>", "runs": 45, "wickets": 2}]}'
 ```
+
+**Deploy to Render**
+
+`render.yaml` sets up the API and its Redis cache on Render's free plan, with Postgres on Neon. In Render, choose New > Blueprint, pick this repo and paste your pooled Neon `DATABASE_URL` when asked. Create the tables first with `npm run db:sync`.
 
 **Tests**
 

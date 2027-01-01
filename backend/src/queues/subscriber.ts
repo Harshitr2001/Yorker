@@ -1,37 +1,25 @@
-import { Channel, ConsumeMessage } from "amqplib";
-import { createConnection } from "./connection";
-import { Logger } from "winston";
-import { winstonLogger } from "../shared/logger";
-import { processTeamScores } from "../utils/processTeamScores";
+import { Channel } from 'amqplib';
+import { Logger } from 'winston';
+import { winstonLogger } from '../shared/logger';
+import { processTeamScores } from '../utils/processTeamScores';
+import { EXCHANGE, SCORES_QUEUE, SCORES_ROUTING_KEY } from './names';
 
-const subscribeMessages = async (channel: Channel): Promise<void> => {
-    const log: Logger = winstonLogger('queueSubscriber', 'debug');
+const log: Logger = winstonLogger('queueSubscriber', 'debug');
 
+export const subscribeMessages = async (channel: Channel): Promise<void> => {
+  await channel.assertExchange(EXCHANGE, 'direct');
+  await channel.assertQueue(SCORES_QUEUE, { durable: true, autoDelete: false });
+  await channel.bindQueue(SCORES_QUEUE, EXCHANGE, SCORES_ROUTING_KEY);
+
+  await channel.consume(SCORES_QUEUE, async (msg) => {
+    if (!msg) return; // the broker cancelled this consumer
     try {
-      if (!channel) {
-        channel = (await createConnection()) as Channel;
-      }
-
-      const exchangeName = 'yorker-app';
-      const routingKey = 'process-match-scores';
-      const queueName = 'process-match-scores-queue';
-      await channel.assertExchange(exchangeName, 'direct');
-      const processScoresQueue = await channel.assertQueue(queueName, { durable: true, autoDelete: false });
-      await channel.bindQueue(processScoresQueue.queue, exchangeName, routingKey);
-      channel.consume(processScoresQueue.queue, async (msg: ConsumeMessage | null) => {
-        if (!msg) return; // the broker cancelled this consumer
-        try {
-          const { matchId } = JSON.parse(msg.content.toString());
-          log.info(`Payload received in ${queueName} : ${matchId}`);
-          await processTeamScores(matchId);
-        } catch (error) {
-          log.log('error', `Could not process message from ${queueName}:`, error);
-        }
-        channel.ack(msg);
-      });
+      const { matchId } = JSON.parse(msg.content.toString());
+      log.info(`Payload received in ${SCORES_QUEUE} : ${matchId}`);
+      await processTeamScores(matchId);
     } catch (error) {
-        log.error(error);
+      log.log('error', `Could not process message from ${SCORES_QUEUE}:`, error);
     }
-  };
-
-export {subscribeMessages};
+    channel.ack(msg);
+  });
+};

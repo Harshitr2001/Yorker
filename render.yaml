@@ -1,0 +1,37 @@
+# Render Blueprint: the Yorker API and its Redis cache. Postgres is on Neon.
+# RabbitMQ is optional: add RABBITMQ_ENDPOINT to the service to score through a queue.
+services:
+  - type: web
+    name: yorker-api
+    runtime: node
+    plan: free
+    region: ohio # same region as the Neon database
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node build/src/app.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL # the pooled Neon connection string
+        sync: false
+      - key: REDIS_HOST
+        fromService:
+          type: keyvalue
+          name: yorker-cache
+          property: connectionString
+      - key: ACCESS_TOKEN_SECRET_KEY
+        generateValue: true
+      - key: REFRESH_TOKEN_SECRET_KEY
+        generateValue: true
+      - key: SCORE_SUBMIT_KEY # copy it from the Render dashboard to submit scores
+        generateValue: true
+
+  - type: keyvalue
+    name: yorker-cache
+    plan: free
+    region: ohio
+    ipAllowList: [] # private network only
+    maxmemoryPolicy: allkeys-lru

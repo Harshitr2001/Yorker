@@ -17,10 +17,13 @@ import { subscribeMessages } from './queues/subscriber';
 import { config } from './config';
 import { redisConnect } from './redis/redis.connection';
 
-const SERVER_PORT = parseInt(process.env.SERVER_PORT || '4002', 10);
+// Hosts such as Render choose the port and pass it as PORT.
+const SERVER_PORT = parseInt(process.env.PORT || process.env.SERVER_PORT || '4002', 10);
+const QUEUE_RETRY_MS = 5000;
+const MAX_BODY_SIZE = '1mb';
 const log: Logger = winstonLogger('yorkerServer', 'debug');
 
-export let serverChannel: Channel;
+export let serverChannel: Channel | undefined;
 let httpServer: http.Server;
 
 declare global {
@@ -113,20 +116,34 @@ function securityMiddleware(app: Application): void {
 
 function standardMiddleware(app: Application): void {
   app.use(compression());
-  app.use(json({ limit: '200mb' }));
-  app.use(urlencoded({ extended: true, limit: '200mb' }));
+  app.use(json({ limit: MAX_BODY_SIZE }));
+  app.use(urlencoded({ extended: true, limit: MAX_BODY_SIZE }));
 }
 
 function routesMiddleware(app: Application): void {
   appRoutes(app);
 }
 
+/** Keeps trying while RabbitMQ is unreachable, including after a lost connection. */
 async function startQueues(): Promise<void> {
+  if (!config.RABBITMQ_ENDPOINT) {
+    log.info('RABBITMQ_ENDPOINT is not set; matches are scored without a queue');
+    return;
+  }
+  let isRetrying = false;
+  const retry = () => {
+    if (isRetrying) return;
+    isRetrying = true;
+    serverChannel = undefined;
+    setTimeout(startQueues, QUEUE_RETRY_MS);
+  };
   try {
-    serverChannel = await createConnection() as Channel;
-    await subscribeMessages(serverChannel);
+    const channel = await createConnection(retry);
+    await subscribeMessages(channel);
+    serverChannel = channel;
   } catch (error) {
-    log.error('Error initializing queues:', error);
+    log.log('error', 'Error initializing queues:', error);
+    retry();
   }
 }
 
