@@ -1,29 +1,17 @@
-import client, { Channel, Connection } from 'amqplib';
-
+import client, { Channel } from 'amqplib';
 import { Logger } from 'winston';
 import { config } from '../config';
 import { winstonLogger } from '../shared/logger';
 
 const log: Logger = winstonLogger('queueConnection', 'debug');
 
-async function createConnection(): Promise<Channel | undefined> {
-  try {
-    const connection: Connection = await client.connect(`${config.RABBITMQ_ENDPOINT}`);
-    const channel: Channel = await connection.createChannel();
-    log.info('Connected to queue successfully');
-    closeConnection(channel, connection);
-    return channel;
-  } catch (error) {
-    log.log('error', 'createConnection() method error:', error);
-    return undefined;
-  }
-}
-
-function closeConnection(channel: Channel, connection: Connection): void {
-  process.once('SIGINT', async () => {
-    await channel.close();
-    await connection.close();
-  });
-}
-
-export { createConnection } ;
+/** Opens a channel. `onClose` runs if the connection is lost afterwards. */
+export const createConnection = async (onClose: () => void): Promise<Channel> => {
+  const connection = await client.connect(config.RABBITMQ_ENDPOINT!);
+  // Without a listener, a dropped connection would crash the process.
+  connection.on('error', (error) => log.log('error', 'RabbitMQ connection error:', error));
+  connection.on('close', onClose);
+  const channel = await connection.createChannel();
+  log.info('Connected to queue successfully');
+  return channel;
+};

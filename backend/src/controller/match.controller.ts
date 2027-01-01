@@ -6,7 +6,7 @@ import { UserModel } from '../models/user';
 import { UserTeamModel } from '../models/userTeam';
 import { TeamModel } from '../models/team';
 import { TournamentModel } from '../models/tournament';
-import { publishDirectMessage } from '../queues/publisher';
+import { requestScoring } from '../queues/publisher';
 import { serverChannel } from '../server';
 import { cacheKeys, getOrLoad } from '../redis/cache';
 
@@ -130,13 +130,7 @@ export const submitMatchScores = async (req: Request, res: Response): Promise<vo
       tossWonById: tossWonBy,
     });
 
-    await publishDirectMessage(
-      serverChannel,
-      'yorker-app',
-      'process-match-scores',
-      JSON.stringify({ matchId }),
-      'Matches scores are published'
-    );
+    await requestScoring(serverChannel, matchId);
 
     res.status(200).json({ message: 'Scoreboard successfully submitted' });
   } catch (error) {
