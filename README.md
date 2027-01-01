@@ -14,11 +14,6 @@ Just a try effort, adding more features and improving it :)
 
 You can use the Android App at: [Download APK](https://drive.google.com/file/d/18ThPfU96DCsunslg69O-iNO2-D6xAsFI/view?usp=sharing)
 
-## Video of the project
-
-[Watch the video](https://youtube.com/shorts/Qf9ECKKZ1RE)
-
-
 ## Screenshots
 
 | Log in | Tournaments | Upcoming matches | Create a team |
