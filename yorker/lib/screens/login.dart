@@ -1,117 +1,157 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yorker/providers/login.provider.dart';
+import 'package:yorker/providers/auth.provider.dart';
+import 'package:yorker/screens/tournaments.dart';
+import 'package:yorker/services/api.client.dart';
+import 'package:yorker/theme.dart';
+import 'package:yorker/widgets/brand_mark.dart';
 
-class LoginPage extends ConsumerWidget {
-  static MaterialPageRoute route() => MaterialPageRoute(
-        builder: (context) => const LoginPage(),
-      );
+class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final loginState = ref.watch(loginProvider);
-    final userNameController = TextEditingController();
-    final passwordController = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    final obscurePassword = ValueNotifier<bool>(true);
+  ConsumerState<LoginPage> createState() => _LoginPageState();
+}
 
-    void loginUser() async {
-      print("here");
-      if (formKey.currentState!.validate()) {
-        await ref.read(loginProvider.notifier).login(
-              context,
-              userNameController.text,
-              passwordController.text,
-            );
-      } else {
-        print("failed");
-      }
+class _LoginPageState extends ConsumerState<LoginPage> {
+  static const _minPasswordLength = 6;
+
+  final _formKey = GlobalKey<FormState>();
+  final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
+  bool _obscurePassword = true;
+  bool _isSubmitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting || !_formKey.currentState!.validate()) return;
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isSubmitting = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(authRepositoryProvider)
+          .login(_usernameController.text, _passwordController.text);
+      TextInput.finishAutofillContext();
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const TournamentScreen()));
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _error = error.message;
+      });
     }
+  }
 
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
-      body: Padding(
-        padding: const EdgeInsets.all(15.0),
-        child: Form(
-          key: formKey,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.sports_cricket,
-                size: 100,
-                color: Colors.black,
-              ),
-              const Text(
-                "Welcome to Yorker :)",
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 30),
-              TextFormField(
-                controller: userNameController,
-                decoration: const InputDecoration(
-                  hintText: 'username',
-                ),
-                validator: (value) {
-                  return null;
-                },
-              ),
-              const SizedBox(height: 15),
-              ValueListenableBuilder<bool>(
-                valueListenable: obscurePassword,
-                builder: (context, isObscured, _) {
-                  return TextFormField(
-                    controller: passwordController,
-                    obscureText: isObscured,
-                    decoration: InputDecoration(
-                      hintText: '*******',
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          isObscured ? Icons.visibility : Icons.visibility_off,
-                        ),
-                        onPressed: () {
-                          obscurePassword.value = !isObscured;
-                        },
-                      ),
+      backgroundColor: AppColors.ink,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                children: [
+                  const BrandMark(),
+                  const SizedBox(height: 32),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: _buildForm(),
                     ),
-                    validator: (value) {
-                      if (value == null ||
-                          value.trim().isEmpty ||
-                          value.trim().length <= 5) {
-                        return "Password field is invalid!";
-                      }
-                      return null;
-                    },
-                  );
-                },
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: loginUser,
-                child: const Text(
-                  'Let\'s Play',
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: Colors.black,
                   ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildForm() {
+    return AutofillGroup(
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextFormField(
+              controller: _usernameController,
+              enabled: !_isSubmitting,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.username],
+              decoration: const InputDecoration(labelText: 'Username'),
+              validator: (value) =>
+                  (value ?? '').trim().isEmpty ? 'Enter your username' : null,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _passwordController,
+              enabled: !_isSubmitting,
+              obscureText: _obscurePassword,
+              textInputAction: TextInputAction.done,
+              autofillHints: const [AutofillHints.password],
+              onFieldSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: 'Password',
+                suffixIcon: IconButton(
+                  tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                  icon: Icon(_obscurePassword
+                      ? Icons.visibility
+                      : Icons.visibility_off),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
                 ),
               ),
-              const SizedBox(height: 10),
-              if (loginState.error != null)
-                Text(
-                  loginState.error!,
-                  style: const TextStyle(color: Colors.red),
-                ),
-              // if (loginState.token != null)
-              //   Text(
-              //     'Login successful!',
-              //     style: const TextStyle(color: Colors.green),
-              //   ),
+              validator: (value) =>
+                  (value ?? '').trim().length < _minPasswordLength
+                      ? 'Use at least $_minPasswordLength characters'
+                      : null,
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Semantics(
+                liveRegion: true,
+                child: Text(_error!,
+                    style: const TextStyle(color: AppColors.danger)),
+              ),
             ],
-          ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _isSubmitting ? null : _submit,
+              child: _isSubmitting
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    )
+                  : const Text("Let's play"),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              "New here? Pick a username and password and we'll create your account.",
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: AppColors.muted),
+            ),
+          ],
         ),
       ),
     );

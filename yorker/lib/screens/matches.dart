@@ -1,228 +1,174 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+import 'package:yorker/models/match.dart';
 import 'package:yorker/providers/match.provider.dart';
 import 'package:yorker/screens/create_team.dart';
 import 'package:yorker/screens/match_leader_board.dart';
 import 'package:yorker/screens/match_user_teams.dart';
+import 'package:yorker/theme.dart';
+import 'package:yorker/utils/format.dart';
+import 'package:yorker/widgets/async_view.dart';
+import 'package:yorker/widgets/badges.dart';
+import 'package:yorker/widgets/match_teams.dart';
 
-class MatchListScreen extends ConsumerStatefulWidget {
+class MatchListScreen extends ConsumerWidget {
   final String tournamentId;
+  final String tournamentName;
 
-  const MatchListScreen({Key? key, required this.tournamentId})
-      : super(key: key);
+  const MatchListScreen({
+    super.key,
+    required this.tournamentId,
+    required this.tournamentName,
+  });
 
   @override
-  _MatchListScreenState createState() => _MatchListScreenState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(tournamentName),
+          bottom: const TabBar(
+            labelColor: Colors.white,
+            unselectedLabelColor: AppColors.onInkMuted,
+            indicatorColor: AppColors.mint,
+            dividerColor: Colors.transparent,
+            tabs: [Tab(text: 'Upcoming'), Tab(text: 'Completed')],
+          ),
+        ),
+        body: TabBarView(
+          children: [
+            _MatchList(tournamentId: tournamentId, showCompleted: false),
+            _MatchList(tournamentId: tournamentId, showCompleted: true),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _MatchListScreenState extends ConsumerState<MatchListScreen> {
+class _MatchList extends ConsumerWidget {
+  final String tournamentId;
+  final bool showCompleted;
+
+  const _MatchList({required this.tournamentId, required this.showCompleted});
+
+  /// Soonest first for upcoming matches, latest first for completed ones.
+  List<Match> _visible(List<Match> matches) {
+    final visible =
+        matches.where((match) => match.isCompleted == showCompleted).toList();
+    visible.sort((a, b) =>
+        showCompleted ? b.date.compareTo(a.date) : a.date.compareTo(b.date));
+    return visible;
+  }
+
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref
-          .read(matchNotifierProvider.notifier)
-          .fetchMatches(widget.tournamentId);
-    });
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = matchesProvider(tournamentId);
+    return AsyncView(
+      value: ref.watch(provider).whenData(_visible),
+      onRefresh: () => ref.refresh(provider.future),
+      emptyBuilder: (matches) => matches.isEmpty
+          ? MessageView(
+              icon: Icons.event_busy_outlined,
+              title: showCompleted
+                  ? 'No completed matches yet'
+                  : 'No upcoming matches',
+              message: showCompleted
+                  ? 'Results and leaderboards show up here.'
+                  : "They'll show up here once the fixtures are out.",
+            )
+          : null,
+      builder: (matches) => ListView.separated(
+        key: PageStorageKey(showCompleted),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        itemCount: matches.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        itemBuilder: (_, index) => MatchCard(match: matches[index]),
+      ),
+    );
+  }
+}
+
+class MatchCard extends StatelessWidget {
+  final Match match;
+
+  const MatchCard({super.key, required this.match});
+
+  void _openMyTeams(BuildContext context) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) =>
+          UserTeamsListPage(matchId: match.id, isCompleted: match.isCompleted),
+    ));
+  }
+
+  Future<void> _createTeam(BuildContext context) async {
+    final created = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => CreateTeam(matchId: match.id)));
+    if (created == true && context.mounted) _openMyTeams(context);
+  }
+
+  void _openLeaderboard(BuildContext context) {
+    Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => MatchLeaderBoard(matchId: match.id)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final matchState = ref.watch(matchNotifierProvider);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Matches',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
-        ),
-        centerTitle: true,
-        elevation: 0,
-      ),
-      body: matchState.isLoading
-          ? const Center(
-              child: CircularProgressIndicator(
-                color: Colors.tealAccent,
-              ),
-            )
-          : matchState.error != null
-              ? Center(
+    final teamNames = '${match.teamA.name} vs ${match.teamB.name}';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
                   child: Text(
-                    'Error: ${matchState.error}',
-                    style: TextStyle(color: Colors.red),
+                    formatMatchTime(match.date),
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w500),
                   ),
-                )
-              : matchState.matches.isEmpty
-                  ? const Center(child: Text('No matches found'))
-                  : ListView.builder(
-                      itemCount: matchState.matches.length,
-                      itemBuilder: (context, index) {
-                        final match = matchState.matches[index];
-                        return Card(
-                          margin: const EdgeInsets.symmetric(
-                              vertical: 8, horizontal: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          elevation: 10,
-                          shadowColor: Colors.black.withOpacity(0.2),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                // Centering the match name
-                                Text(
-                                  match.name,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.teal,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-
-                                // Displaying team logos and name centered
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Image.network(
-                                      match.teamA.logo,
-                                      width: 50,
-                                      height: 50,
-                                      fit: BoxFit.cover,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Text(
-                                      'vs',
-                                      style: TextStyle(
-                                          color: Colors.deepPurple,
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.bold),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Image.network(
-                                      match.teamB.logo,
-                                      width: 50,
-                                      height: 50,
-                                      fit: BoxFit.cover,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 16),
-
-                                Align(
-                                  alignment: Alignment.center,
-                                  child: Column(
-                                    children: [
-                                      Text(
-                                        'Venue: ${match.venue}',
-                                        style:
-                                            TextStyle(color: Colors.grey[700]),
-                                      ),
-                                      Text(
-                                        'Date: ${DateFormat('MMM dd, yyyy').format(match.date)}',
-                                        style:
-                                            TextStyle(color: Colors.grey[700]),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-
-                                Text(
-                                  'Status: ${match.status.toUpperCase()}',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: match.status == 'scheduled'
-                                        ? Colors.green
-                                        : Colors.red,
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceAround,
-                                  children: [
-                                    if (!match.isCompleted)
-                                      Expanded(
-                                        child: TextButton(
-                                          style: TextButton.styleFrom(
-                                            foregroundColor: Colors.white,
-                                            backgroundColor: Colors.teal,
-                                            padding: const EdgeInsets.symmetric(
-                                                vertical: 12, horizontal: 12),
-                                          ),
-                                          onPressed: () {
-                                            Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                  builder: (context) =>
-                                                      CreateTeam(
-                                                        matchId: match.id,
-                                                      )),
-                                            );
-                                          },
-                                          child: const Text('Create Team'),
-                                        ),
-                                      ),
-                                    const SizedBox(width: 5),
-                                    if (match.isCompleted)
-                                      Expanded(
-                                        child: TextButton(
-                                          style: TextButton.styleFrom(
-                                            foregroundColor: Colors.white,
-                                            backgroundColor: Colors.teal,
-                                            padding: const EdgeInsets.symmetric(
-                                                vertical: 12, horizontal: 24),
-                                          ),
-                                          onPressed: () {
-                                            Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                  builder: (context) =>
-                                                      MatchLeaderBoard(
-                                                        matchId: match.id,
-                                                      )),
-                                            );
-                                          },
-                                          child: const Text('Leaderboard'),
-                                        ),
-                                      ),
-                                    Expanded(
-                                      child: TextButton(
-                                        style: TextButton.styleFrom(
-                                          foregroundColor: Colors.white,
-                                          backgroundColor: Colors.deepPurple,
-                                          padding: const EdgeInsets.symmetric(
-                                              vertical: 12, horizontal: 24),
-                                        ),
-                                        onPressed: () {
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                                builder: (context) =>
-                                                    UserTeamsListPage(
-                                                        matchId: match.id,
-                                                        isCompleted:
-                                                            match.isCompleted)),
-                                          );
-                                        },
-                                        child: const Text('View My Teams'),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                ),
+                StatusPill(status: match.status),
+              ],
+            ),
+            // Most names just repeat the teams; show the ones that don't.
+            if (match.name != teamNames)
+              Text(match.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 16),
+            MatchTeams(match: match),
+            const SizedBox(height: 16),
+            IconLine(icon: Icons.location_on_outlined, text: match.venue),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => _openMyTeams(context),
+                    child: const Text('My teams'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: match.isCompleted
+                      ? FilledButton(
+                          onPressed: () => _openLeaderboard(context),
+                          child: const Text('Leaderboard'),
+                        )
+                      : FilledButton(
+                          onPressed: () => _createTeam(context),
+                          child: const Text('Create team'),
+                        ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

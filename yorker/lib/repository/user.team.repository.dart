@@ -1,46 +1,26 @@
-import 'dart:convert';
-import 'package:http/http.dart' as http;
+import 'package:yorker/models/team_selection.dart';
 import 'package:yorker/models/user_team.dart';
-import 'package:yorker/repository/auth.local.repository.dart';
+import 'package:yorker/services/api.client.dart';
 
 class UserTeamRepository {
-  final String baseUrl;
+  final ApiClient _api;
 
-  UserTeamRepository({required this.baseUrl});
+  UserTeamRepository(this._api);
 
   Future<List<UserTeam>> fetchUserTeams(String matchId) async {
-    try {
-      final String? token = await LocalStorage.getToken();
-      final response = await http.get(
-          Uri.parse('$baseUrl/api/v1/user-team/match/$matchId'),
-          headers: {"Authorization": "Bearer $token"});
-
-      if (response.statusCode == 200) {
-        final List<dynamic> data = json.decode(response.body);
-        return data.map((matchJson) => UserTeam.fromJson(matchJson)).toList();
-      } else {
-        throw Exception('Failed to fetch user teams');
-      }
-    } catch (error) {
-      throw Exception('An unexpected error occurred');
-    }
+    final List<dynamic> data = await _api.get('/user-team/match/$matchId');
+    return data.map((json) => UserTeam.fromJson(json)).toList();
   }
 
-  Future<UserTeam> fetchPlayersByTeamId(String teamId) async {
-    try {
-      final String? token = await LocalStorage.getToken();
-      final response = await http.get(
-          Uri.parse('$baseUrl/api/v1/user-team/players/$teamId'),
-          headers: {"Authorization": "Bearer $token"});
+  Future<UserTeam> fetchTeam(String teamId) async {
+    return UserTeam.fromJson(await _api.get('/user-team/players/$teamId'));
+  }
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        return UserTeam.fromJson(data);
-      } else {
-        throw Exception('Failed to fetch user team players');
-      }
-    } catch (error) {
-      throw Exception('An unexpected error occurred');
-    }
+  Future<void> createTeam(String matchId, TeamSelection selection) async {
+    await _api.post('/user-team/create/$matchId', {
+      'players': selection.playerIds,
+      'captainId': selection.captainId,
+      'viceCaptainId': selection.viceCaptainId,
+    });
   }
 }

@@ -1,229 +1,207 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
-import 'package:http/http.dart' as http;
-import 'package:yorker/constants.dart';
-import 'dart:convert';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:yorker/models/user_team.dart';
+import 'package:yorker/models/user_team_player.dart';
+import 'package:yorker/providers/user.team.provider.dart';
+import 'package:yorker/theme.dart';
+import 'package:yorker/utils/format.dart';
+import 'package:yorker/widgets/async_view.dart';
+import 'package:yorker/widgets/badges.dart';
+import 'package:yorker/widgets/match_teams.dart';
+import 'package:yorker/widgets/network_images.dart';
 
-import 'package:yorker/repository/auth.local.repository.dart';
-
-class PublicTeamDetailsPage extends StatefulWidget {
+class PublicTeamDetailsPage extends ConsumerWidget {
   final String teamId;
+  final String title;
 
-  const PublicTeamDetailsPage({super.key, required this.teamId});
+  const PublicTeamDetailsPage({
+    super.key,
+    required this.teamId,
+    this.title = 'Team details',
+  });
 
   @override
-  _PublicTeamDetailsPageState createState() => _PublicTeamDetailsPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = teamDetailsProvider(teamId);
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: AsyncView(
+        value: ref.watch(provider),
+        onRefresh: () => ref.refresh(provider.future),
+        builder: (team) {
+          final isScored = team.isScoredComputed ?? false;
+          final players = _sorted(team.players ?? [], isScored);
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
+            children: [
+              _MatchSummary(team: team, isScored: isScored),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+                child: Text(
+                  'Players',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                ),
+              ),
+              for (final player in players)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _TeamPlayerTile(player: player, isScored: isScored),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// Top scorers first; before the match, captain and vice-captain first.
+  List<UserTeamPlayer> _sorted(List<UserTeamPlayer> players, bool isScored) {
+    int leaderOrder(UserTeamPlayer player) => player.isCaptain ?? false
+        ? 0
+        : player.isViceCaptain ?? false
+            ? 1
+            : 2;
+
+    return [...players]..sort((a, b) {
+        final byPoints =
+            isScored ? (b.points ?? 0).compareTo(a.points ?? 0) : 0;
+        if (byPoints != 0) return byPoints;
+        final byLeader = leaderOrder(a).compareTo(leaderOrder(b));
+        return byLeader != 0
+            ? byLeader
+            : a.player.name.compareTo(b.player.name);
+      });
+  }
 }
 
-class _PublicTeamDetailsPageState extends State<PublicTeamDetailsPage> {
-  late Future<Map<String, dynamic>> _teamDetails;
+class _MatchSummary extends StatelessWidget {
+  final UserTeam team;
+  final bool isScored;
 
-  Future<Map<String, dynamic>> fetchTeamDetails(String teamId) async {
-    final String? token = await LocalStorage.getToken();
-    final url = '$baseUrl/api/v1/user-team/players/$teamId';
-
-    final response = await http
-        .get(Uri.parse(url), headers: {'Authorization': 'Bearer $token'});
-
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Failed to load team details');
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _teamDetails = fetchTeamDetails(widget.teamId);
-  }
+  const _MatchSummary({required this.team, required this.isScored});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("Team Details")),
-      body: FutureBuilder<Map<String, dynamic>>(
-        future: _teamDetails,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          } else if (snapshot.hasError) {
-            return Center(child: Text('Error: ${snapshot.error}'));
-          } else if (!snapshot.hasData) {
-            return const Center(child: Text('No data available'));
-          }
-
-          var team = snapshot.data!;
-          var players = team['players'] ?? [];
-          var isScoredComputed = team['isScoredComputed'];
-          return Padding(
-            padding: const EdgeInsets.all(16.0),
+    return Card(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(height: 20),
-                if (isScoredComputed == true)
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.green.shade50,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '🏆 Points Obtained: ${team['pointsObtained']}',
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                        Text(
-                          '📊 Leaderboard Rank: ${team['leaderBoardRank']}',
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                    ),
-                  ),
+                MatchTeams(match: team.match),
                 const SizedBox(height: 16),
-                if (isScoredComputed == false)
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade50,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Text(
-                      '⚠️ Match is yet to complete.',
-                      style: TextStyle(color: Colors.red, fontSize: 16),
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                Card(
-                  elevation: 2,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '🏟 Match Name: ${team['match']['name']}',
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                        Text(
-                          '📍 Venue: ${team['match']['venue']}',
-                          style: const TextStyle(fontSize: 16),
-                        ),
-                        Text(
-                          '📅 Date: ${DateFormat('MMM dd yyyy').format(DateTime.parse(team['match']['date']))}',
-                          style: const TextStyle(fontSize: 16),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                const Text(
-                  'Players',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
-                ),
-                const SizedBox(height: 10),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: players.length,
-                    itemBuilder: (context, index) {
-                      var player = players[index];
-
-                      return Card(
-                        elevation: 4,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.all(12),
-                          leading: CircleAvatar(
-                            radius: 28,
-                            backgroundImage:
-                                NetworkImage(player['player']['photo']),
-                          ),
-                          title: Text(
-                            player['player']['name'],
-                            style: const TextStyle(
-                                fontSize: 18, fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Role: ${player['player']['role']} | Credits: ${player['player']['credits']}',
-                                style: TextStyle(
-                                    fontSize: 14, color: Colors.grey.shade700),
-                              ),
-                              if (isScoredComputed == true)
-                                Text(
-                                  'Points: ${player['points']}',
-                                  style: TextStyle(
-                                      fontSize: 14,
-                                      color: Colors.teal.shade700),
-                                ),
-                            ],
-                          ),
-                          trailing: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (player['isCaptain'] ?? false)
-                                Container(
-                                  width: 30,
-                                  height: 30,
-                                  decoration: BoxDecoration(
-                                    color: Colors.blue,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      'C',
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 18,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              if (player['isViceCaptain'] ?? false)
-                                Container(
-                                  width: 30,
-                                  height: 30,
-                                  decoration: BoxDecoration(
-                                    color: Colors.blue,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      'VC',
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 18,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
+                IconLine(
+                    icon: Icons.schedule,
+                    text: formatMatchTime(team.match.date)),
+                const SizedBox(height: 4),
+                IconLine(
+                    icon: Icons.location_on_outlined, text: team.match.venue),
               ],
             ),
-          );
-        },
+          ),
+          Container(
+            width: double.infinity,
+            color: AppColors.ink,
+            padding: const EdgeInsets.all(16),
+            child: isScored
+                ? Row(
+                    children: [
+                      _Result(
+                          label: 'Points',
+                          value: formatPoints(team.pointsObtained)),
+                      _Result(label: 'Rank', value: '#${team.leaderBoardRank}'),
+                    ],
+                  )
+                : const Text(
+                    'Points and rank appear here after the match.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.onInkMuted),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Result extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _Result({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 24,
+              height: 1.3,
+              fontWeight: FontWeight.w700,
+              color: AppColors.mint,
+            ),
+          ),
+          Text(label, style: const TextStyle(color: AppColors.onInkMuted)),
+        ],
+      ),
+    );
+  }
+}
+
+class _TeamPlayerTile extends StatelessWidget {
+  final UserTeamPlayer player;
+  final bool isScored;
+
+  const _TeamPlayerTile({required this.player, required this.isScored});
+
+  @override
+  Widget build(BuildContext context) {
+    final details = player.player;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            PlayerAvatar(name: details.name, photo: details.photo),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    details.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, height: 1.3),
+                  ),
+                  Text(
+                    isScored
+                        ? '${countLabel(player.runs, 'run', 'runs')} · ${countLabel(player.wickets, 'wicket', 'wickets')}'
+                        : '${playerRoleLabel(details.role)} · ${details.credits} cr',
+                    style:
+                        const TextStyle(fontSize: 13, color: AppColors.muted),
+                  ),
+                ],
+              ),
+            ),
+            if (player.isCaptain ?? false) const LeaderBadge.captain(),
+            if (player.isViceCaptain ?? false) const LeaderBadge.viceCaptain(),
+            if (isScored)
+              Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: Text(
+                  '${formatPoints(player.points)} pts',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

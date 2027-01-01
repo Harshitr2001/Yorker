@@ -1,189 +1,106 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:yorker/constants.dart';
-import 'package:yorker/repository/auth.local.repository.dart';
-import 'dart:convert';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:yorker/models/leaderboard_entry.dart';
+import 'package:yorker/providers/match.provider.dart';
 import 'package:yorker/screens/public_user_team_detail.dart';
+import 'package:yorker/theme.dart';
+import 'package:yorker/utils/format.dart';
+import 'package:yorker/widgets/async_view.dart';
 
-class MatchLeaderBoard extends StatefulWidget {
+class MatchLeaderBoard extends ConsumerWidget {
   final String matchId;
-  const MatchLeaderBoard({Key? key, required this.matchId}) : super(key: key);
+
+  const MatchLeaderBoard({super.key, required this.matchId});
 
   @override
-  State<MatchLeaderBoard> createState() => _MatchLeaderBoardState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = leaderboardProvider(matchId);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Leaderboard')),
+      body: AsyncView(
+        value: ref.watch(provider),
+        onRefresh: () => ref.refresh(provider.future),
+        emptyBuilder: (entries) => entries.isEmpty
+            ? const MessageView(
+                icon: Icons.leaderboard_outlined,
+                title: 'No one played this match',
+                message: 'Teams that enter a match are ranked here.',
+              )
+            : null,
+        builder: (entries) => ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          itemCount: entries.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 8),
+          itemBuilder: (_, index) => _LeaderboardRow(
+            entry: entries[index],
+            rank: _rankOf(entries, index),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Equal points share a rank (1, 1, 3), as the backend does.
+  int _rankOf(List<LeaderboardEntry> entries, int index) =>
+      entries.indexWhere(
+          (entry) => entry.totalPoints == entries[index].totalPoints) +
+      1;
 }
 
-class _MatchLeaderBoardState extends State<MatchLeaderBoard> {
-  List<dynamic> leaderboard = [];
-  bool isLoading = true;
+class _LeaderboardRow extends StatelessWidget {
+  final LeaderboardEntry entry;
+  final int rank;
 
-  @override
-  void initState() {
-    super.initState();
-    fetchLeaderBoard();
-  }
-
-  Future<void> fetchLeaderBoard() async {
-    try {
-      final String? token = await LocalStorage.getToken();
-
-      if (token == null) {
-        throw Exception('Token is null');
-      }
-
-      final response = await http.get(
-        Uri.parse(
-          '$baseUrl/api/v1/match/leader-board/${widget.matchId}',
-        ),
-        headers: {"Authorization": "Bearer $token"},
-      );
-
-      if (response.statusCode == 200) {
-        setState(() {
-          leaderboard = json.decode(response.body);
-          isLoading = false;
-        });
-      } else {
-        throw Exception('Failed to load leaderboard');
-      }
-    } catch (error) {
-      setState(() {
-        isLoading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: ${error.toString()}')),
-      );
-    }
-  }
-
-  void viewTeamPlayers(String? teamId) {
-    if (teamId != null) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => PublicTeamDetailsPage(teamId: teamId),
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Team ID is null')),
-      );
-    }
-  }
+  const _LeaderboardRow({required this.entry, required this.rank});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("Match Leaderboard")),
-      body: isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : leaderboard.isEmpty
-              ? const Center(
-                  child: Text(
-                    'No leaderboard data available',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(12.0),
-                  child: Card(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 5,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12.0),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTableTheme(
-                          data: DataTableThemeData(
-                            headingRowColor:
-                                WidgetStateProperty.all(Colors.teal),
-                            headingTextStyle: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                            dataRowColor:
-                                WidgetStateProperty.resolveWith<Color?>(
-                              (Set<WidgetState> states) {
-                                if (states.contains(WidgetState.selected)) {
-                                  return Colors.tealAccent[200];
-                                }
-                                return null;
-                              },
-                            ),
-                          ),
-                          child: DataTable(
-                            columnSpacing: 24.0,
-                            border: TableBorder(
-                              horizontalInside: BorderSide(
-                                  color: Colors.grey.shade300, width: 1),
-                            ),
-                            columns: const [
-                              DataColumn(label: Text('Rank')),
-                              DataColumn(label: Text('Player Name')),
-                              DataColumn(label: Text('Total Points')),
-                              DataColumn(label: Text('View Team')),
-                            ],
-                            rows: List<DataRow>.generate(
-                              leaderboard.length,
-                              (index) {
-                                final item = leaderboard[index];
-                                final userName =
-                                    item['userName'] ?? 'Unknown User';
-                                final totalPoints =
-                                    item['totalPoints']?.toString() ?? '0';
-                                final teamId = item['teamId'] ?? '1';
-                                final rank = index + 1;
-
-                                return DataRow(
-                                  color: WidgetStateProperty.all(
-                                    index % 2 == 0
-                                        ? Colors.grey.shade100
-                                        : Colors.white,
-                                  ),
-                                  cells: [
-                                    DataCell(Text(
-                                      '#$rank',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold),
-                                    )),
-                                    DataCell(Text(userName)),
-                                    DataCell(Text(
-                                      totalPoints,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold),
-                                    )),
-                                    DataCell(
-                                      ElevatedButton(
-                                        onPressed: () =>
-                                            viewTeamPlayers(teamId),
-                                        style: ElevatedButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 12, vertical: 6),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                          ),
-                                          backgroundColor: Colors.red[200],
-                                        ),
-                                        child: const Text(
-                                          'View Players',
-                                          style: TextStyle(color: Colors.white),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+    final isWinner = rank == 1;
+    return Card(
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => PublicTeamDetailsPage(
+            teamId: entry.teamId,
+            title: "${entry.userName}'s team",
+          ),
+        )),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Container(
+                height: 36,
+                constraints: const BoxConstraints(minWidth: 36),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: isWinner ? AppColors.gold : AppColors.background,
+                  borderRadius: BorderRadius.circular(10),
                 ),
+                child: Text(
+                  '$rank',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  entry.userName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${formatPoints(entry.totalPoints)} pts',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const Icon(Icons.chevron_right, color: AppColors.muted),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

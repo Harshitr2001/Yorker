@@ -2,7 +2,9 @@ import 'package:yorker/models/player.dart';
 
 class UserTeamPlayer {
   final String id;
-  final int? points;
+  final num? points;
+  final int runs;
+  final int wickets;
   final bool? isCaptain;
   final bool? isViceCaptain;
   final DateTime createdAt;
@@ -14,6 +16,8 @@ class UserTeamPlayer {
       this.isCaptain,
       this.isViceCaptain,
       this.points,
+      this.runs = 0,
+      this.wickets = 0,
       required this.createdAt,
       required this.updatedAt,
       required this.player});
@@ -24,6 +28,8 @@ class UserTeamPlayer {
         createdAt: DateTime.parse(json['createdAt']),
         updatedAt: DateTime.parse(json['updatedAt']),
         points: json['points'],
+        runs: json['runs'] ?? 0,
+        wickets: json['wickets'] ?? 0,
         isCaptain: json['isCaptain'],
         isViceCaptain: json['isViceCaptain'],
         player: Player.fromJson(json['player']));
@@ -35,6 +41,8 @@ class UserTeamPlayer {
       'createdAt': createdAt.toIso8601String(),
       'updatedAt': updatedAt.toIso8601String(),
       'points': points,
+      'runs': runs,
+      'wickets': wickets,
       'isCaptain': isCaptain,
       'isViceCaptain': isViceCaptain,
       'player': player.toJson(),
