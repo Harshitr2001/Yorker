@@ -19,11 +19,15 @@ const subscribeMessages = async (channel: Channel): Promise<void> => {
       const processScoresQueue = await channel.assertQueue(queueName, { durable: true, autoDelete: false });
       await channel.bindQueue(processScoresQueue.queue, exchangeName, routingKey);
       channel.consume(processScoresQueue.queue, async (msg: ConsumeMessage | null) => {
-        const { matchId } = JSON.parse(msg!.content.toString());
-        log.info(`Payload received in ${queueName} : ${matchId}`);
-        processTeamScores(matchId);
-
-        channel.ack(msg!);
+        if (!msg) return; // the broker cancelled this consumer
+        try {
+          const { matchId } = JSON.parse(msg.content.toString());
+          log.info(`Payload received in ${queueName} : ${matchId}`);
+          await processTeamScores(matchId);
+        } catch (error) {
+          log.log('error', `Could not process message from ${queueName}:`, error);
+        }
+        channel.ack(msg);
       });
     } catch (error) {
         log.error(error);
