@@ -58,9 +58,11 @@ Map<String, dynamic> teamPlayerJson(String teamId, int number,
 class FakeApi {
   final Map<String, (int, Object)> routes = {};
   final List<http.Request> requests = [];
+  Duration delay = Duration.zero;
 
   late final http.Client client = MockClient((request) async {
     requests.add(request);
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
     final path = request.url.path.replaceFirst('/api/v1', '');
     final (status, body) =
         routes['${request.method} $path'] ?? (404, {'error': 'Not found'});

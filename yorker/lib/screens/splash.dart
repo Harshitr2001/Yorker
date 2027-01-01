@@ -6,6 +6,7 @@ import 'package:yorker/screens/tournaments.dart';
 import 'package:yorker/services/api.client.dart';
 import 'package:yorker/theme.dart';
 import 'package:yorker/widgets/brand_mark.dart';
+import 'package:yorker/widgets/slow_server_hint.dart';
 
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
@@ -61,9 +62,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
               children: [
                 const BrandMark(),
                 const SizedBox(height: 40),
-                if (error == null)
-                  const CircularProgressIndicator(color: AppColors.mint)
-                else ...[
+                if (error == null) ...[
+                  const CircularProgressIndicator(color: AppColors.mint),
+                  const SlowServerHint(color: AppColors.onInkMuted),
+                ] else ...[
                   Text(
                     error,
                     textAlign: TextAlign.center,

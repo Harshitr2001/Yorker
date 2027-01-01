@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yorker/services/api.client.dart';
 import 'package:yorker/theme.dart';
+import 'package:yorker/widgets/slow_server_hint.dart';
 
 /// Shows an [AsyncValue] with the same loading, error, empty and
 /// pull-to-refresh behaviour on every screen.
@@ -48,7 +49,12 @@ class AsyncView<T> extends StatelessWidget {
       );
     }
     if (!value.hasValue) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [CircularProgressIndicator(), SlowServerHint()],
+        ),
+      );
     }
 
     final data = value.requireValue;
