@@ -47,6 +47,14 @@ npm run seed:demo        # optional: finished demo matches with leaderboards
 npm start                # http://localhost:4002
 ```
 
+To use [Neon](https://neon.com) instead of a local Postgres, run this in `backend` before seeding. It puts `DATABASE_URL` in `.env`, which then takes priority:
+
+```bash
+neon link                # pick your Neon project
+neon deploy              # applies neon.ts and pulls the connection strings
+npm run db:sync          # creates the tables
+```
+
 **App**
 
 ```bash

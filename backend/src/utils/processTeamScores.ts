@@ -2,15 +2,20 @@ import { Transaction } from 'sequelize';
 import { Logger } from 'winston';
 import { sequelize } from '../database';
 import { MatchModel } from '../models/match';
-import { UserTeamModel, UserTeamPlayerModel } from '../models/userTeam';
 import { cacheKeys, invalidate } from '../redis/cache';
 import { winstonLogger } from '../shared/logger';
-import { basePoints, CAPTAIN_MULTIPLIER, rankByPoints, VICE_CAPTAIN_MULTIPLIER } from './scoring';
+import { basePoints, CAPTAIN_MULTIPLIER, VICE_CAPTAIN_MULTIPLIER } from './scoring';
 
 const log: Logger = winstonLogger('processTeamScores', 'debug');
 
-/** Scores one player's performance in every fantasy team that picked them. */
-const scorePlayer = async (playerStats: any, userTeamIds: string[], transaction: Transaction): Promise<void> => {
+interface PlayerScore {
+  playerId: string;
+  runs: number;
+  wickets: number;
+  base: number;
+}
+
+const toPlayerScore = (playerStats: any): PlayerScore => {
   const { playerId } = playerStats;
   const runs = Number(playerStats.runs);
   const wickets = Number(playerStats.wickets);
@@ -18,21 +23,45 @@ const scorePlayer = async (playerStats: any, userTeamIds: string[], transaction:
   if (!playerId || !Number.isFinite(runs) || !Number.isFinite(wickets)) {
     throw new Error(`Invalid data for player: ${JSON.stringify(playerStats)}`);
   }
-
-  const base = basePoints(runs, wickets);
-  const roles = [
-    { isCaptain: true, isViceCaptain: false, points: base * CAPTAIN_MULTIPLIER },
-    { isCaptain: false, isViceCaptain: true, points: base * VICE_CAPTAIN_MULTIPLIER },
-    { isCaptain: false, isViceCaptain: false, points: base },
-  ];
-
-  for (const { isCaptain, isViceCaptain, points } of roles) {
-    await UserTeamPlayerModel.update(
-      { runs, wickets, points },
-      { where: { playerId, userTeamId: userTeamIds, isCaptain, isViceCaptain }, transaction }
-    );
-  }
+  return { playerId, runs, wickets, base: basePoints(runs, wickets) };
 };
+
+// Both statements cover the whole match at once. One query per player or team
+// would hold the transaction open for a network round trip each.
+const SCORE_PLAYERS_SQL = `
+  UPDATE user_team_players AS pick
+  SET runs = score.runs,
+      wickets = score.wickets,
+      points = score.base * CASE
+        WHEN pick."isCaptain" THEN ${CAPTAIN_MULTIPLIER}
+        WHEN pick."isViceCaptain" THEN ${VICE_CAPTAIN_MULTIPLIER}
+        ELSE 1
+      END,
+      "updatedAt" = now()
+  FROM jsonb_to_recordset(CAST($scores AS jsonb))
+         AS score("playerId" uuid, runs int, wickets int, base float),
+       user_teams AS team
+  WHERE pick."playerId" = score."playerId"
+    AND pick."userTeamId" = team.id
+    AND team."matchId" = $matchId`;
+
+// RANK gives equal totals the same rank: 1, 1, 3.
+const RANK_TEAMS_SQL = `
+  UPDATE user_teams AS team
+  SET "pointsObtained" = ranked.total,
+      "leaderBoardRank" = ranked.rank,
+      "isScoredComputed" = true,
+      "updatedAt" = now()
+  FROM (
+    SELECT team.id,
+           COALESCE(SUM(pick.points), 0) AS total,
+           RANK() OVER (ORDER BY COALESCE(SUM(pick.points), 0) DESC) AS rank
+    FROM user_teams AS team
+    LEFT JOIN user_team_players AS pick ON pick."userTeamId" = team.id
+    WHERE team."matchId" = $matchId
+    GROUP BY team.id
+  ) AS ranked
+  WHERE team.id = ranked.id`;
 
 const processTeamScores = async (matchId: string): Promise<void> => {
   const match = await MatchModel.findByPk(matchId);
@@ -46,28 +75,11 @@ const processTeamScores = async (matchId: string): Promise<void> => {
     await sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (transaction) => {
-        const userTeams = await UserTeamModel.findAll({ where: { matchId }, transaction });
-        const userTeamIds = userTeams.map((team) => team.dataValues.id);
-
-        for (const playerStats of scoreBoard) {
-          await scorePlayer(playerStats, userTeamIds, transaction);
-        }
-
-        const totals: Array<{ id: string; points: number }> = [];
-        for (const id of userTeamIds) {
-          const points = await UserTeamPlayerModel.sum('points', { where: { userTeamId: id }, transaction });
-          totals.push({ id, points: points || 0 });
-        }
-
-        for (const { id, points, rank } of rankByPoints(totals)) {
-          await UserTeamModel.update(
-            { pointsObtained: points, leaderBoardRank: rank, isScoredComputed: true },
-            { where: { id }, transaction }
-          );
-        }
-
+        const scores = JSON.stringify(scoreBoard.map(toPlayerScore));
+        await sequelize.query(SCORE_PLAYERS_SQL, { bind: { scores, matchId }, transaction });
+        await sequelize.query(RANK_TEAMS_SQL, { bind: { matchId }, transaction });
         await match.update({ isCompleted: true, status: 'completed' }, { transaction });
-        log.info(`Scored ${userTeamIds.length} teams for match ${matchId}`);
+        log.info(`Scored the teams of match ${matchId}`);
       }
     );
   } catch (error) {

@@ -4,17 +4,20 @@
   "main": "app.js",
   "scripts": {
     "test": "node --require ts-node/register --test test/*.test.ts",
-   "start": "ts-node src/app.ts",
-   "build": "tsc",
-   "seed": "ts-node src/seed/seed.ts",
-   "seed:demo": "ts-node src/seed/demo.ts",
-   "start_js": "node build/src/app.js" 
+    "start": "ts-node src/app.ts",
+    "build": "tsc",
+    "db:sync": "ts-node src/syncSchema.ts",
+    "seed": "ts-node src/seed/seed.ts",
+    "seed:demo": "ts-node src/seed/demo.ts",
+    "start_js": "node build/src/app.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@neon/config": "^1.20.2",
+    "@neon/env": "^2.2.3",
     "@types/amqplib": "^0.10.6",
     "@types/bcryptjs": "^2.4.6",
     "@types/compression": "^1.7.5",
