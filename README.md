@@ -19,13 +19,56 @@ You can use the Android App at: [Download APK](https://drive.google.com/file/d/1
 [Watch the video](https://youtube.com/shorts/Qf9ECKKZ1RE)
 
 
-# Screenshots of the project
+## Screenshots
 
-![alt text](./screenshots/1.jpeg)
-![alt text](./screenshots/2.jpeg)
-![alt text](./screenshots/a.jpeg)
-![alt text](./screenshots/b.jpeg)
-![alt text](./screenshots/d.jpeg)
-![alt text](./screenshots/c.jpeg)
-![alt text](./screenshots/f.jpeg)
-![alt text](./screenshots/e.jpeg)
+| Log in | Tournaments | Upcoming matches | Create a team |
+| --- | --- | --- | --- |
+| <img src="./screenshots/login.jpeg" alt="Log in screen" width="200"> | <img src="./screenshots/tournaments.jpeg" alt="Tournaments screen" width="200"> | <img src="./screenshots/matches.jpeg" alt="Upcoming matches screen" width="200"> | <img src="./screenshots/create-team.jpeg" alt="Create a team screen" width="200"> |
+
+| My teams | Completed matches | Leaderboard | Team result |
+| --- | --- | --- | --- |
+| <img src="./screenshots/my-teams.jpeg" alt="My teams screen" width="200"> | <img src="./screenshots/completed.jpeg" alt="Completed matches screen" width="200"> | <img src="./screenshots/leaderboard.jpeg" alt="Leaderboard screen" width="200"> | <img src="./screenshots/team-result.jpeg" alt="Team result screen" width="200"> |
+
+The completed matches shown here are demo data with invented scores.
+
+## Run it locally
+
+You need Node.js 20+, Flutter, Postgres, Redis and RabbitMQ, all running.
+
+**Backend**
+
+```bash
+createdb -U postgres yorker_2
+cd backend
+cp .env.example .env     # then fill in the secrets
+npm install
+npm run seed             # IPL 2027 teams and squads, with placeholder fixtures
+npm run seed:demo        # optional: finished demo matches with leaderboards
+npm start                # http://localhost:4002
+```
+
+**App**
+
+```bash
+cd yorker
+flutter run
+```
+
+The app talks to `http://localhost:4002` by default. For a real phone or a deployed server, pass its address: `flutter run --dart-define=BASE_URL=http://<host>:4002`.
+
+**Submitting scores**
+
+Score submission needs the `SCORE_SUBMIT_KEY` from `.env`. Scoring a match completes it and ranks every team.
+
+```bash
+curl -X POST http://localhost:4002/api/v1/match/submit-scores/<matchId> \
+  -H "x-score-key: <SCORE_SUBMIT_KEY>" -H "Content-Type: application/json" \
+  -d '{"scoreBoard": [{"playerId": "<playerId>", "runs": 45, "wickets": 2}]}'
+```
+
+**Tests**
+
+```bash
+cd backend && npm test
+cd yorker && flutter test
+```

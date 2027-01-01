@@ -1,129 +1,81 @@
 import { Transaction } from 'sequelize';
+import { Logger } from 'winston';
 import { sequelize } from '../database';
-import { UserTeamModel, UserTeamPlayerModel } from '../models/userTeam';
 import { MatchModel } from '../models/match';
-import { client } from '../redis/redis.connection';
+import { UserTeamModel, UserTeamPlayerModel } from '../models/userTeam';
+import { cacheKeys, invalidate } from '../redis/cache';
+import { winstonLogger } from '../shared/logger';
+import { basePoints, CAPTAIN_MULTIPLIER, rankByPoints, VICE_CAPTAIN_MULTIPLIER } from './scoring';
+
+const log: Logger = winstonLogger('processTeamScores', 'debug');
+
+/** Scores one player's performance in every fantasy team that picked them. */
+const scorePlayer = async (playerStats: any, userTeamIds: string[], transaction: Transaction): Promise<void> => {
+  const { playerId } = playerStats;
+  const runs = Number(playerStats.runs);
+  const wickets = Number(playerStats.wickets);
+
+  if (!playerId || !Number.isFinite(runs) || !Number.isFinite(wickets)) {
+    throw new Error(`Invalid data for player: ${JSON.stringify(playerStats)}`);
+  }
+
+  const base = basePoints(runs, wickets);
+  const roles = [
+    { isCaptain: true, isViceCaptain: false, points: base * CAPTAIN_MULTIPLIER },
+    { isCaptain: false, isViceCaptain: true, points: base * VICE_CAPTAIN_MULTIPLIER },
+    { isCaptain: false, isViceCaptain: false, points: base },
+  ];
+
+  for (const { isCaptain, isViceCaptain, points } of roles) {
+    await UserTeamPlayerModel.update(
+      { runs, wickets, points },
+      { where: { playerId, userTeamId: userTeamIds, isCaptain, isViceCaptain }, transaction }
+    );
+  }
+};
 
 const processTeamScores = async (matchId: string): Promise<void> => {
+  const match = await MatchModel.findByPk(matchId);
+  const scoreBoard = match?.dataValues.scoreboard;
 
-    const match = await MatchModel.findByPk(matchId);
-    const scoreBoard = match?.dataValues.scoreboard;
+  if (!match || !scoreBoard || !scoreBoard.length) {
+    return;
+  }
 
-    if (!scoreBoard || !scoreBoard.length) {
-        return;
-    }
+  try {
+    await sequelize.transaction(
+      { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+      async (transaction) => {
+        const userTeams = await UserTeamModel.findAll({ where: { matchId }, transaction });
+        const userTeamIds = userTeams.map((team) => team.dataValues.id);
 
-    const transaction = await sequelize.transaction({
-        isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ
-    });
-
-    try {
         for (const playerStats of scoreBoard) {
-            const { playerId, runs, wickets } = playerStats;
-
-            if (!playerId || runs === undefined || wickets === undefined) {
-                throw new Error(`Invalid data for player: ${JSON.stringify(playerStats)}`);
-            }
-
-            const userTeamPlayer: any = await UserTeamPlayerModel.findOne({
-                where: { playerId },
-                transaction,
-            });
-
-            if (!userTeamPlayer) {
-                throw new Error(`Player with ID ${playerId} not found`);
-            }
-
-            const userTeamId = userTeamPlayer.userTeamId;
-
-            const userTeam = await UserTeamModel.findOne({
-                where: { id: userTeamId, matchId },
-                transaction,
-            });
-
-            if (!userTeam) {
-                throw new Error(`Player with ID ${playerId} does not belong to match ID ${matchId}`);
-            }
-
-            let points = (10 * wickets) + (1 * runs);
-            if (userTeamPlayer.isCaptain) {
-                points *= 2;
-            }
-            if (userTeamPlayer.isViceCaptain) {
-                points *= 1.5;
-            }
-
-            await UserTeamPlayerModel.update(
-                { runs, wickets, points },
-                { where: { id: userTeamPlayer.id }, transaction }
-            );
-
-            console.log(`Updated Player ID ${playerId} -> Runs: ${runs}, Wickets: ${wickets}, Points: ${points}`);
+          await scorePlayer(playerStats, userTeamIds, transaction);
         }
 
-        const userTeams: any = await UserTeamModel.findAll({ where: { matchId }, transaction });
-
-        for (const userTeam of userTeams) {
-            const userTeamId = userTeam.id;
-
-            const totalPoints = await UserTeamPlayerModel.sum('points', {
-                where: { userTeamId },
-                transaction,
-            });
-
-            await UserTeamModel.update(
-                { pointsObtained: totalPoints, isScoredComputed: true },
-                { where: { id: userTeamId }, transaction }
-            );
-
-            console.log(`Updated User Team ID ${userTeamId} -> Total Points: ${totalPoints}`);
+        const totals: Array<{ id: string; points: number }> = [];
+        for (const id of userTeamIds) {
+          const points = await UserTeamPlayerModel.sum('points', { where: { userTeamId: id }, transaction });
+          totals.push({ id, points: points || 0 });
         }
 
-        // Assign ranks based on pointsObtained
-        const rankedTeams: any = await UserTeamModel.findAll({
-            where: { matchId },
-            order: [['pointsObtained', 'DESC']],
-            transaction,
-        });
-
-        let currentRank = 1;
-        let previousPoints = null;
-        let rankToAssign = 1;
-
-        for (const [_, team] of rankedTeams.entries()) {
-            if (previousPoints !== null && team.pointsObtained < previousPoints) {
-                rankToAssign = currentRank;
-            }
-            await UserTeamModel.update(
-                { leaderBoardRank: rankToAssign },
-                { where: { id: team.id }, transaction }
-            );
-
-            console.log(`Assigned Rank ${rankToAssign} to User Team ID ${team.id} with ${team.pointsObtained} points`);
-
-            previousPoints = team.pointsObtained;
-            currentRank++;
+        for (const { id, points, rank } of rankByPoints(totals)) {
+          await UserTeamModel.update(
+            { pointsObtained: points, leaderBoardRank: rank, isScoredComputed: true },
+            { where: { id }, transaction }
+          );
         }
 
-        await match.update(
-            { isCompleted: true, status: 'completed' },
-            { transaction }
-        );
+        await match.update({ isCompleted: true, status: 'completed' }, { transaction });
+        log.info(`Scored ${userTeamIds.length} teams for match ${matchId}`);
+      }
+    );
+  } catch (error) {
+    log.log('error', `Error in processing team scores for match ${matchId}:`, error);
+    return;
+  }
 
-        await transaction.commit();
-        try{
-            if(!client.isOpen){
-                client.connect();
-            }
-            const cacheKey = `matches:tournament:${match.dataValues.tournamentId}`;
-            await client.del(cacheKey);
-        }catch(error){
-            console.error(`Error in removing match cache : ${error}`);
-        }
-    } catch (error) {
-        console.error(`Error in processing team scores : ${error}`);
-        await transaction.rollback();
-    }
+  await invalidate(cacheKeys.matches(match.dataValues.tournamentId), cacheKeys.matchPlayers(matchId));
 };
 
 export { processTeamScores };

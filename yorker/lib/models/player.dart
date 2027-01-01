@@ -6,7 +6,7 @@ class Player {
   final String teamId;
   final String role;
   final int credits;
-  final String photo;
+  final String? photo;
   final DateTime createdAt;
   final DateTime updatedAt;
   final Team team;
@@ -17,7 +17,7 @@ class Player {
     required this.teamId,
     required this.role,
     required this.credits,
-    required this.photo,
+    this.photo,
     required this.createdAt,
     required this.updatedAt,
     required this.team,

@@ -15,8 +15,9 @@ import { UserModel } from './models/user';
 import { createConnection } from './queues/connection';
 import { subscribeMessages } from './queues/subscriber';
 import { config } from './config';
+import { redisConnect } from './redis/redis.connection';
 
-const SERVER_PORT = 4002;
+const SERVER_PORT = parseInt(process.env.SERVER_PORT || '4002', 10);
 const log: Logger = winstonLogger('yorkerServer', 'debug');
 
 export let serverChannel: Channel;
@@ -71,6 +72,7 @@ export function start(app: Application): void {
   securityMiddleware(app);
   standardMiddleware(app);
   routesMiddleware(app);
+  redisConnect();
   startQueues();
   errorHandler(app);
   startServer(app);
@@ -99,7 +101,7 @@ function securityMiddleware(app: Application): void {
         });
         req.currentUser = user;
       } catch (error) {
-        log.error('JWT Verification Error:', error);
+        log.warn(`Ignoring invalid access token: ${(error as Error).message}`);
       }
     }
     next();
@@ -129,10 +131,9 @@ async function startQueues(): Promise<void> {
 }
 
 function errorHandler(app: Application): void {
-  app.use((error: any, _req: Request, res: Response, next: NextFunction) => {
-    log.error(`${error.comingFrom}:`, error);
+  app.use((error: any, _req: Request, res: Response, _next: NextFunction) => {
+    log.log('error', 'Unhandled request error:', error);
     res.status(error.statusCode || 500).json({ error: error.message });
-    next();
   });
 }
 

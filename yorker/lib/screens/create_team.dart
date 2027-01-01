@@ -1,500 +1,498 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
-import 'package:fluttertoast/fluttertoast.dart';
-import 'package:intl/intl.dart';
+import 'package:yorker/models/match.dart';
 import 'package:yorker/models/player.dart';
+import 'package:yorker/models/team.dart';
+import 'package:yorker/models/team_selection.dart';
 import 'package:yorker/providers/match.provider.dart';
-import 'package:yorker/repository/auth.local.repository.dart';
-import 'package:yorker/screens/match_user_teams.dart';
+import 'package:yorker/providers/user.team.provider.dart';
+import 'package:yorker/services/api.client.dart';
+import 'package:yorker/theme.dart';
+import 'package:yorker/utils/format.dart';
+import 'package:yorker/widgets/async_view.dart';
+import 'package:yorker/widgets/badges.dart';
+import 'package:yorker/widgets/network_images.dart';
 
-extension StringCapExtension on String {
-  String capitalizeFirstLetter() {
-    if (isEmpty) {
-      return this;
-    }
-    return this[0].toUpperCase() + substring(1).toLowerCase();
-  }
-}
-
+/// Builds a fantasy team for a match. Pops with `true` once it is saved.
 class CreateTeam extends ConsumerStatefulWidget {
   final String matchId;
 
   const CreateTeam({super.key, required this.matchId});
 
   @override
-  _CreateTeamState createState() => _CreateTeamState();
+  ConsumerState<CreateTeam> createState() => _CreateTeamState();
 }
 
-class _CreateTeamState extends ConsumerState<CreateTeam>
-    with TickerProviderStateMixin {
-  late TabController _tabController;
+class _CreateTeamState extends ConsumerState<CreateTeam> {
+  final _selection = TeamSelection();
+  bool _isSaving = false;
 
-  int userCredits = 100;
-  final int totalCredits = 100;
-  int selectedPlayersCount = 0;
-
-  Map<String, List<Player>> teamPlayers = {};
-  Map<String, bool> selectedPlayers = {};
-  String? captainId;
-  String? viceCaptainId;
-
-  @override
-  void initState() {
-    super.initState();
-    // fetchMatchDetails();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(matchNotifierProvider.notifier).fetchPlayers(widget.matchId);
-    });
-    _tabController = TabController(length: 2, vsync: this);
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
-  Future<void> createTeam(match) async {
-    if (!isTeamComplete) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "Team is not complete. Please select 11 players, a captain, and a vice-captain.",
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
+  void _togglePlayer(Player player) {
+    if (_selection.contains(player)) {
+      setState(() => _selection.remove(player));
       return;
     }
+    final blockReason = _selection.add(player);
+    if (blockReason == null) {
+      setState(() {});
+    } else {
+      showMessage(context, blockReason);
+    }
+  }
 
-    List<String> playerIds = selectedPlayers.entries
-        .where((entry) => entry.value == true)
-        .map((entry) => entry.key)
-        .toList();
-
-    Map<String, dynamic> payload = {
-      "players": playerIds,
-      "captainId": captainId,
-      "viceCaptainId": viceCaptainId,
-    };
-
+  Future<void> _save() async {
+    if (_isSaving) return;
+    setState(() => _isSaving = true);
     try {
-      final String? token = await LocalStorage.getToken();
-      final response = await http.post(
-        Uri.parse(
-            'http://13.127.41.3/api/v1/user-team/create/${widget.matchId}'),
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": "Bearer $token"
-        },
-        body: json.encode(payload),
-      );
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Team created successfully!"),
-            backgroundColor: Colors.green,
-          ),
-        );
-        Navigator.of(context).pushReplacement(MaterialPageRoute(
-            builder: (context) => UserTeamsListPage(
-                matchId: widget.matchId, isCompleted: match.isCompleted)));
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Failed to create team: ${response.body}"),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("An error occurred: $e"),
-          backgroundColor: Colors.red,
-        ),
-      );
+      await ref
+          .read(userTeamRepositoryProvider)
+          .createTeam(widget.matchId, _selection);
+      ref.invalidate(userTeamsProvider(widget.matchId));
+      if (!mounted) return;
+      showMessage(context, 'Team saved. Good luck!');
+      Navigator.of(context).pop(true);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      showMessage(context, error.message);
     }
   }
 
-  void showSnackbar(BuildContext context, String message) {
-    final snackBar = SnackBar(
-      content: Text(message),
-      duration: Duration(seconds: 1),
+  Future<void> _confirmDiscard() async {
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Discard this team?'),
+        content: Text(
+            "You've picked ${countLabel(_selection.count, 'player', 'players')}. "
+            "Your picks won't be saved."),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep editing'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
     );
-    ScaffoldMessenger.of(context).showSnackBar(snackBar);
-  }
-
-  bool get isTeamComplete {
-    return selectedPlayers.length == 11 &&
-        captainId != null &&
-        viceCaptainId != null;
-  }
-
-  bool canAddPlayer(String playerId, int credits) {
-    final match =
-        ref.read(matchNotifierProvider.notifier).getMatchById(widget.matchId);
-
-    List<String> teamAPlayerIds = match.players!
-        .where((player) => player.teamId == match.teamAId)
-        .map((player) => player.id)
-        .toList();
-
-    List<String> teamBPlayerIds = match.players!
-        .where((player) => player.teamId == match.teamBId)
-        .map((player) => player.id)
-        .toList();
-
-    bool isTeamAPlayer = teamAPlayerIds.contains(playerId);
-    bool isTeamBPlayer = teamBPlayerIds.contains(playerId);
-
-    int teamAPlayers = selectedPlayers.keys
-        .where((key) => teamAPlayerIds.contains(key))
-        .length;
-    int teamBPlayers = selectedPlayers.keys
-        .where((key) => teamBPlayerIds.contains(key))
-        .length;
-
-    if (isTeamAPlayer) {
-      return selectedPlayers.length < 11 &&
-          teamAPlayers < 7 &&
-          userCredits >= credits;
-    } else if (isTeamBPlayer) {
-      return selectedPlayers.length < 11 &&
-          teamBPlayers < 7 &&
-          userCredits >= credits;
-    }
-
-    return false;
-  }
-
-  String getFormattedPlayerName(String name) {
-    List<String> nameParts = name.split(' ');
-    if (nameParts.length < 2) return name;
-    return '${nameParts[0][0]}.${nameParts[1]}';
+    if (discard == true && mounted) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
-    final matchState = ref.watch(matchNotifierProvider);
-    if (matchState.isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(
-          color: Colors.tealAccent,
+    final provider = matchWithPlayersProvider(widget.matchId);
+    final match = ref.watch(provider);
+
+    return PopScope(
+      canPop: _selection.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_isSaving) _confirmDiscard();
+      },
+      child: DefaultTabController(
+        length: 2,
+        child: Scaffold(
+          appBar: AppBar(title: const Text('Create team')),
+          body: AsyncView(
+            value: match,
+            onRefresh: () => ref.refresh(provider.future),
+            emptyBuilder: (match) => (match.players ?? []).isEmpty
+                ? const MessageView(
+                    icon: Icons.groups_outlined,
+                    title: 'Squads not announced',
+                    message: 'Check back closer to the match.',
+                  )
+                : null,
+            builder: _buildPicker,
+          ),
+          bottomNavigationBar: (match.valueOrNull?.players ?? []).isEmpty
+              ? null
+              : _SaveBar(
+                  nextStep: _selection.nextStep,
+                  isSaving: _isSaving,
+                  onSave: _save,
+                ),
         ),
-      );
-    }
-    final match =
-        ref.watch(matchNotifierProvider.notifier).getMatchById(widget.matchId);
-
-    final String teamAName = match.teamA.name;
-    final String teamBName = match.teamB.name;
-
-    teamPlayers = {
-      teamAName: match.players!
-          .where((player) => player.teamId == match.teamAId)
-          .toList(),
-      teamBName: match.players!
-          .where((player) => player.teamId == match.teamBId)
-          .toList()
-    };
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Create Your Fantasy Team'),
       ),
-      body: match.players!.isEmpty
-          ? Scaffold(
-              body: Center(
-                  child: CircularProgressIndicator(
-                color: Colors.amber,
-              )),
-            )
-          : SingleChildScrollView(
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(12.0),
-                    child: Card(
-                      elevation: 5,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Image.network(
-                                  match.teamA.logo,
-                                  height: 30,
-                                ),
-                                SizedBox(width: 8),
-                                Text(
-                                  "VS",
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                SizedBox(width: 8),
-                                Image.network(
-                                  match.teamB.logo, // Display team B logo
-                                  height: 30, // Adjust size as needed
-                                ),
-                              ],
-                            ),
-                            SizedBox(height: 4),
-                            Row(
-                              children: [
-                                Icon(Icons.location_on, size: 16),
-                                SizedBox(width: 4),
-                                Text(
-                                  "${match.venue} | ${DateFormat('MMMM dd, yyyy').format(match.date)}",
-                                  style: TextStyle(color: Colors.grey),
-                                ),
-                              ],
-                            ),
-                            SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  "Remaining Credits: $userCredits",
-                                  style: TextStyle(
-                                      color: Colors.green,
-                                      fontWeight: FontWeight.w600),
-                                ),
-                                Text(
-                                  "Selected Players: ${selectedPlayers.length}",
-                                  style: TextStyle(fontWeight: FontWeight.w600),
-                                ),
-                              ],
-                            ),
-                          ],
+    );
+  }
+
+  Widget _buildPicker(Match match) {
+    final teams = [match.teamA, match.teamB];
+    return Column(
+      children: [
+        _SelectionSummary(selection: _selection, teams: teams),
+        ColoredBox(
+          color: Colors.white,
+          child: TabBar(
+            labelColor: AppColors.ink,
+            unselectedLabelColor: AppColors.muted,
+            indicatorColor: AppColors.green,
+            dividerColor: AppColors.border,
+            labelStyle: const TextStyle(
+                fontFamily: 'Poppins', fontWeight: FontWeight.w600),
+            tabs: [
+              for (final team in teams)
+                Tab(child: Text(team.name, overflow: TextOverflow.ellipsis)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: TabBarView(
+            children: [
+              for (final team in teams)
+                _SquadList(
+                  key: PageStorageKey(team.id),
+                  players: match.players!
+                      .where((player) => player.teamId == team.id)
+                      .toList(),
+                  selection: _selection,
+                  onToggle: _togglePlayer,
+                  onCaptain: (player) =>
+                      setState(() => _selection.toggleCaptain(player)),
+                  onViceCaptain: (player) =>
+                      setState(() => _selection.toggleViceCaptain(player)),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Players per side, credits left and overall progress.
+class _SelectionSummary extends StatelessWidget {
+  final TeamSelection selection;
+  final List<Team> teams;
+
+  const _SelectionSummary({required this.selection, required this.teams});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: AppColors.ink,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _Stat(
+                  label: 'Players',
+                  value: '${selection.count}/${TeamSelection.teamSize}',
+                ),
+              ),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TeamLogo(team: teams[0], size: 32),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          '${selection.countFrom(teams[0].id)} – ${selection.countFrom(teams[1].id)}',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
-                    ),
+                      TeamLogo(team: teams[1], size: 32),
+                    ],
                   ),
-                  TabBar(
-                    controller: _tabController,
-                    labelColor: Colors.black,
-                    indicatorColor: Colors.blue,
-                    tabs: teamPlayers.keys
-                        .map((teamName) => Tab(text: teamName))
-                        .toList(),
-                  ),
-                  SizedBox(height: 8),
-                  Container(
-                    height: MediaQuery.of(context).size.height * 0.6,
-                    child: TabBarView(
-                      controller: _tabController,
-                      children: teamPlayers.keys.map((teamName) {
-                        final players = teamPlayers[teamName]!;
-                        return ListView.builder(
-                          itemCount: players.length,
-                          itemBuilder: (context, index) {
-                            final player = players[index];
-                            final isSelected =
-                                selectedPlayers[player.id] ?? false;
-                            final isCaptain = player.id == captainId;
-                            final isViceCaptain = player.id == viceCaptainId;
-                            return Card(
-                              margin: EdgeInsets.all(8),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                side: BorderSide(
-                                  color:
-                                      isSelected || isCaptain || isViceCaptain
-                                          ? Colors.blue
-                                          : Colors.transparent,
-                                  width: 2,
-                                ),
-                              ),
-                              child: Container(
-                                padding: EdgeInsets.all(12),
-                                child: ListTile(
-                                  contentPadding: EdgeInsets.symmetric(
-                                      vertical: 8, horizontal: 0),
-                                  leading: CircleAvatar(
-                                    radius: 30,
-                                    backgroundImage: NetworkImage(player.photo),
-                                  ),
-                                  title: Text(
-                                    getFormattedPlayerName(player.name),
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        player.role
-                                            .toString()
-                                            .capitalizeFirstLetter(),
-                                        style: TextStyle(
-                                          color: Colors.grey[600],
-                                          fontSize: 14,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      Text(
-                                        "${player.credits} Credits",
-                                        style: TextStyle(
-                                          color: Colors.grey[600],
-                                          fontSize: 14,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ],
-                                  ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      TextButton(
-                                        onPressed: () {
-                                          setState(() {
-                                            if (captainId == player.id) {
-                                              captainId = null;
-                                              userCredits += player.credits;
-                                            } else {
-                                              captainId = player.id;
-                                              if (viceCaptainId == player.id) {
-                                                viceCaptainId = null;
-                                              }
-                                              if (!(selectedPlayers[
-                                                      player.id] ??
-                                                  false)) {
-                                                selectedPlayers[player.id] =
-                                                    true;
-                                                userCredits -= player.credits;
-                                              }
-                                            }
-                                          });
-                                        },
-                                        style: TextButton.styleFrom(
-                                          foregroundColor: isCaptain
-                                              ? Colors.blue
-                                              : Colors.grey,
-                                        ),
-                                        child: Text("C"),
-                                      ),
-                                      TextButton(
-                                        onPressed: () {
-                                          setState(() {
-                                            if (viceCaptainId == player.id) {
-                                              viceCaptainId = null;
-                                              userCredits += player.credits;
-                                            } else {
-                                              viceCaptainId = player.id;
-                                              if (captainId == player.id) {
-                                                captainId = null;
-                                              }
-                                              if (!(selectedPlayers[
-                                                      player.id] ??
-                                                  false)) {
-                                                selectedPlayers[player.id] =
-                                                    true;
-                                                userCredits -= player.credits;
-                                              }
-                                            }
-                                          });
-                                        },
-                                        style: TextButton.styleFrom(
-                                          foregroundColor: isViceCaptain
-                                              ? Colors.green
-                                              : Colors.grey,
-                                        ),
-                                        child: Text("VC"),
-                                      ),
-                                      SizedBox(width: 8),
-                                      IconButton(
-                                        icon: Icon(
-                                          isSelected ? Icons.remove : Icons.add,
-                                          color: Colors.green,
-                                        ),
-                                        onPressed: () {
-                                          setState(() {
-                                            if (isSelected) {
-                                              selectedPlayers.remove(player.id);
-                                              userCredits += player.credits;
-                                              if (viceCaptainId == player.id) {
-                                                setState(() {
-                                                  viceCaptainId = null;
-                                                });
-                                              }
-                                              if (captainId == player.id) {
-                                                setState(() {
-                                                  captainId = null;
-                                                });
-                                              }
-                                            } else if (canAddPlayer(
-                                                player.id, player.credits)) {
-                                              selectedPlayers[player.id] = true;
-                                              userCredits -= player.credits;
-                                            } else if (userCredits >=
-                                                player.credits) {
-                                              showSnackbar(context,
-                                                  "Max players from a team reached!");
-                                            } else {
-                                              showSnackbar(context,
-                                                  "Not enough credits!");
-                                            }
-                                          });
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                ],
+                ),
               ),
+              Expanded(
+                child: _Stat(
+                  label: 'Credits left',
+                  value: '${selection.creditsLeft}',
+                  alignEnd: true,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 0; i < TeamSelection.teamSize; i++)
+                Expanded(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    height: 6,
+                    margin: EdgeInsets.only(left: i == 0 ? 0 : 3),
+                    decoration: BoxDecoration(
+                      color: i < selection.count
+                          ? AppColors.mint
+                          : AppColors.inkSoft,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool alignEnd;
+
+  const _Stat({
+    required this.label,
+    required this.value,
+    this.alignEnd = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: alignEnd ? Alignment.centerRight : Alignment.centerLeft,
+      child: Column(
+        crossAxisAlignment:
+            alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style:
+                  const TextStyle(fontSize: 12, color: AppColors.onInkMuted)),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 20,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
             ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: isTeamComplete
-            ? () async {
-                await createTeam(match);
-              }
-            : () {
-                if (selectedPlayers.length != 11) {
-                  Fluttertoast.showToast(
-                      msg: "Select 11 players",
-                      toastLength: Toast.LENGTH_SHORT,
-                      gravity: ToastGravity.BOTTOM);
-                  return;
-                }
-                if (captainId == null) {
-                  Fluttertoast.showToast(
-                      msg: "Assign a player as captain",
-                      toastLength: Toast.LENGTH_SHORT,
-                      gravity: ToastGravity.BOTTOM);
-                  return;
-                }
-                if (viceCaptainId == null) {
-                  Fluttertoast.showToast(
-                      msg: "Assign a player as Vice-Captain!",
-                      toastLength: Toast.LENGTH_SHORT,
-                      gravity: ToastGravity.BOTTOM);
-                }
-              },
-        backgroundColor: isTeamComplete ? Colors.blue : Colors.grey,
-        child: Icon(
-          Icons.check,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One side's squad, with a filter by playing role.
+class _SquadList extends StatefulWidget {
+  final List<Player> players;
+  final TeamSelection selection;
+  final ValueChanged<Player> onToggle;
+  final ValueChanged<Player> onCaptain;
+  final ValueChanged<Player> onViceCaptain;
+
+  const _SquadList({
+    super.key,
+    required this.players,
+    required this.selection,
+    required this.onToggle,
+    required this.onCaptain,
+    required this.onViceCaptain,
+  });
+
+  @override
+  State<_SquadList> createState() => _SquadListState();
+}
+
+class _SquadListState extends State<_SquadList>
+    with AutomaticKeepAliveClientMixin {
+  static const _filters = {
+    null: 'All',
+    'batsman': 'Batters',
+    'bowler': 'Bowlers',
+    'allrounder': 'All-rounders',
+    'wicketkeeper': 'Keepers',
+  };
+
+  String? _role;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final players = _role == null
+        ? widget.players
+        : widget.players.where((player) => player.role == _role).toList();
+
+    return Column(
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Row(
+            children: [
+              for (final MapEntry(key: role, value: label) in _filters.entries)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(label),
+                    selected: _role == role,
+                    showCheckmark: false,
+                    backgroundColor: Colors.white,
+                    selectedColor: AppColors.ink,
+                    side: const BorderSide(color: AppColors.border),
+                    labelStyle: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: _role == role ? Colors.white : AppColors.ink,
+                    ),
+                    onSelected: (_) => setState(() => _role = role),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            itemCount: players.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (_, index) {
+              final player = players[index];
+              final selection = widget.selection;
+              return _PlayerTile(
+                player: player,
+                isSelected: selection.contains(player),
+                isBlocked: !selection.contains(player) &&
+                    selection.blockReason(player) != null,
+                isCaptain: selection.captainId == player.id,
+                isViceCaptain: selection.viceCaptainId == player.id,
+                onToggle: () => widget.onToggle(player),
+                onCaptain: () => widget.onCaptain(player),
+                onViceCaptain: () => widget.onViceCaptain(player),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PlayerTile extends StatelessWidget {
+  final Player player;
+  final bool isSelected;
+  final bool isBlocked;
+  final bool isCaptain;
+  final bool isViceCaptain;
+  final VoidCallback onToggle;
+  final VoidCallback onCaptain;
+  final VoidCallback onViceCaptain;
+
+  const _PlayerTile({
+    required this.player,
+    required this.isSelected,
+    required this.isBlocked,
+    required this.isCaptain,
+    required this.isViceCaptain,
+    required this.onToggle,
+    required this.onCaptain,
+    required this.onViceCaptain,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: isSelected ? AppColors.mintSoft : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side:
+            BorderSide(color: isSelected ? AppColors.green : AppColors.border),
+      ),
+      child: InkWell(
+        onTap: onToggle,
+        child: Opacity(
+          opacity: isBlocked ? 0.5 : 1,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+            child: Row(
+              children: [
+                PlayerAvatar(name: player.name, photo: player.photo),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        player.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600, height: 1.3),
+                      ),
+                      Text(
+                        '${playerRoleLabel(player.role)} · ${player.credits} cr',
+                        style: const TextStyle(
+                            fontSize: 13, color: AppColors.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (isSelected) ...[
+                  LeaderBadge.captain(isActive: isCaptain, onTap: onCaptain),
+                  LeaderBadge.viceCaptain(
+                      isActive: isViceCaptain, onTap: onViceCaptain),
+                ],
+                IconButton(
+                  tooltip: isSelected
+                      ? 'Remove ${player.name}'
+                      : 'Add ${player.name}',
+                  icon: Icon(
+                    isSelected
+                        ? Icons.remove_circle_outline
+                        : Icons.add_circle_outline,
+                    color: isSelected ? AppColors.danger : AppColors.green,
+                  ),
+                  onPressed: onToggle,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Says what is missing, then lets the team be saved.
+class _SaveBar extends StatelessWidget {
+  final String? nextStep;
+  final bool isSaving;
+  final VoidCallback onSave;
+
+  const _SaveBar({
+    required this.nextStep,
+    required this.isSaving,
+    required this.onSave,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final canSave = nextStep == null && !isSaving;
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: FilledButton(
+            onPressed: canSave ? onSave : null,
+            child: Text(isSaving ? 'Saving…' : nextStep ?? 'Save team'),
+          ),
         ),
       ),
     );

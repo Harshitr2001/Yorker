@@ -1,2 +1,5 @@
-// final String baseUrl = 'http://10.106.150.152:4002';
-final String baseUrl = 'http://13.127.41.3';
+// Override per run: flutter run --dart-define=BASE_URL=http://<host>:4002
+const String baseUrl = String.fromEnvironment(
+  'BASE_URL',
+  defaultValue: 'http://localhost:4002',
+);

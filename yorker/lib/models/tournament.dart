@@ -1,9 +1,9 @@
 class Tournament {
   final String id;
   final String name;
-  final String startDate;
-  final String endDate;
-  final String tournamentLogo;
+  final DateTime startDate;
+  final DateTime endDate;
+  final String? tournamentLogo;
   final String status;
   final bool isActive;
   final String createdAt;
@@ -14,7 +14,7 @@ class Tournament {
     required this.name,
     required this.startDate,
     required this.endDate,
-    required this.tournamentLogo,
+    this.tournamentLogo,
     required this.status,
     required this.isActive,
     required this.createdAt,
@@ -25,8 +25,8 @@ class Tournament {
     return Tournament(
       id: json['id'],
       name: json['name'],
-      startDate: json['startDate'],
-      endDate: json['endDate'],
+      startDate: DateTime.parse(json['startDate']),
+      endDate: DateTime.parse(json['endDate']),
       tournamentLogo: json['tournamentLogo'],
       status: json['status'],
       isActive: json['isActive'],

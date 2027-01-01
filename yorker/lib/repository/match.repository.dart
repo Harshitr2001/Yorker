@@ -1,33 +1,23 @@
-import 'dart:convert';
-import 'package:http/http.dart' as http;
+import 'package:yorker/models/leaderboard_entry.dart';
 import 'package:yorker/models/match.dart';
+import 'package:yorker/services/api.client.dart';
 
 class MatchRepository {
-  final String baseUrl;
+  final ApiClient _api;
 
-  MatchRepository({required this.baseUrl});
+  MatchRepository(this._api);
 
   Future<List<Match>> fetchMatches(String tournamentId) async {
-    final response =
-        await http.get(Uri.parse('$baseUrl/api/v1/match/all/$tournamentId'));
-
-    if (response.statusCode == 200) {
-      final List<dynamic> data = json.decode(response.body);
-      return data.map((matchJson) => Match.fromJson(matchJson)).toList();
-    } else {
-      throw Exception('Failed to fetch matches');
-    }
+    final List<dynamic> data = await _api.get('/match/all/$tournamentId');
+    return data.map((json) => Match.fromJson(json)).toList();
   }
 
-  Future<Match> fetchMatchById(String matchId) async {
-    final response =
-        await http.get(Uri.parse('$baseUrl/api/v1/match/all-players/$matchId'));
+  Future<Match> fetchMatchWithPlayers(String matchId) async {
+    return Match.fromJson(await _api.get('/match/all-players/$matchId'));
+  }
 
-    if (response.statusCode == 200) {
-      final Match match = Match.fromJson(jsonDecode(response.body));
-      return match;
-    } else {
-      throw Exception('Failed to fetch matches');
-    }
+  Future<List<LeaderboardEntry>> fetchLeaderboard(String matchId) async {
+    final List<dynamic> data = await _api.get('/match/leader-board/$matchId');
+    return data.map((json) => LeaderboardEntry.fromJson(json)).toList();
   }
 }

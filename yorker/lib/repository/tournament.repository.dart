@@ -1,22 +1,13 @@
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'package:yorker/models/tournament.dart';
+import 'package:yorker/services/api.client.dart';
 
 class TournamentRepository {
-  final String baseUrl;
+  final ApiClient _api;
 
-  TournamentRepository({required this.baseUrl});
+  TournamentRepository(this._api);
 
   Future<List<Tournament>> fetchTournaments() async {
-    final response =
-        await http.get(Uri.parse('$baseUrl/api/v1/tournament/all'));
-    if (response.statusCode == 200) {
-      final List<dynamic> data = json.decode(response.body);
-      return data
-          .map((tournamentJson) => Tournament.fromJson(tournamentJson))
-          .toList();
-    } else {
-      throw Exception('Failed to fetch tournaments');
-    }
+    final List<dynamic> data = await _api.get('/tournament/all');
+    return data.map((json) => Tournament.fromJson(json)).toList();
   }
 }

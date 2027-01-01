@@ -12,6 +12,7 @@ class Config {
   public REDIS_HOST: string | undefined;
   public ACCESS_TOKEN_SECRET_KEY: string | undefined;
   public REFRESH_TOKEN_SECRET_KEY: string | undefined;
+  public SCORE_SUBMIT_KEY: string;
 
   constructor() {
     this.NODE_ENV = process.env.NODE_ENV || '';
@@ -22,6 +23,7 @@ class Config {
     this.REDIS_HOST = process.env.REDIS_HOST || '';
     this.ACCESS_TOKEN_SECRET_KEY = process.env.ACCESS_TOKEN_SECRET_KEY || '';
     this.REFRESH_TOKEN_SECRET_KEY = process.env.REFRESH_TOKEN_SECRET_KEY || '';
+    this.SCORE_SUBMIT_KEY = process.env.SCORE_SUBMIT_KEY || '';
 
   }
 }

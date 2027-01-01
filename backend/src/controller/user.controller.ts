@@ -19,7 +19,7 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
   try {
     const { username, password } = req.body;
 
-    if (!username || !password) {
+    if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
       res.status(400).json({ error: "Username and password are required" });
       return;
     }
@@ -50,6 +50,7 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
     const tokens = generateTokens(user);
     res.status(200).json({ message: "User logged in", ...tokens });
   } catch (error) {
+    console.error('Error logging in:', error);
     res.status(500).json({ error: "Internal server error" });
   }
 };
